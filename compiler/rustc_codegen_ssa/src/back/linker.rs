@@ -18,7 +18,7 @@ use rustc_middle::middle::exported_symbols::{
 use rustc_middle::ty::{SymbolName, TyCtxt};
 use rustc_session::Session;
 use rustc_session::config::{self, CrateType, DebugInfo, LinkerPluginLto, Lto, OptLevel, Strip};
-use rustc_target::spec::{Arch, Cc, CfgAbi, LinkOutputKind, LinkerFlavor, Lld, Os};
+use rustc_target::spec::{Arch, Cc, CfgAbi, LinkOutputKind, LinkerFlavor, Lld, Os, TlsModel};
 use tracing::{debug, warn};
 
 use super::command::Command;
@@ -876,6 +876,14 @@ impl<'a> Linker for GccLinker<'a> {
                         writeln!(f, "    {};", sym.name)?;
                     }
                 }
+                if matches!(self.sess.target.tls_model, TlsModel::Emulated) {
+                    // always export the symbol from compiler-builtins
+                    if symbols.is_empty() {
+                        writeln!(f, "  global:")?;
+                    }
+                    debug!("    __emutls_get_address;");
+                    writeln!(f, "    __emutls_get_address;")?;
+                }
                 writeln!(f, "\n  local:\n    *;\n}};")?;
             };
             if let Err(error) = res {
@@ -883,6 +891,13 @@ impl<'a> Linker for GccLinker<'a> {
             }
             if self.sess.target.is_like_solaris {
                 self.link_arg("-M").link_arg(path);
+            } else if matches!(self.sess.target.tls_model, TlsModel::Emulated) {
+                // https://github.com/rust-lang/rustc_codegen_cranelift/issues/1296
+                // nightly rustc_codegen_cranelift does not support emutls
+                // so --undefined-version is used
+                let mut arg = OsString::from("--version-script=");
+                arg.push(path);
+                self.link_arg(arg).link_arg("--undefined-version");
             } else {
                 let mut arg = OsString::from("--version-script=");
                 arg.push(path);
